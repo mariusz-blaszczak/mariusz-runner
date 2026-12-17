@@ -5,7 +5,16 @@
 # Zachowaj kopię katalogu z kluczem. Bez niego nowa wersja nie zainstaluje się na starej.
 set -euo pipefail
 DIR="${KEY_DIR:-$HOME/mariusz-runner-klucz}"
+LINK="https://github.com/mariusz-blaszczak/mariusz-runner/settings/secrets/actions/new"
 umask 077
+
+instrukcja() {
+  echo
+  echo "Otwórz w Chrome (konto mariusz-blaszczak): $LINK"
+  echo "  Name:   $1"
+  echo "  Secret: wklej schowek (Cmd+V)"
+}
+
 case "${1:-}" in
   klucz)
     if [ ! -f "$DIR/runner.p12" ]; then
@@ -20,10 +29,10 @@ case "${1:-}" in
       echo "Utworzono klucz. Zrób kopię katalogu: $DIR"
     fi
     base64 < "$DIR/runner.p12" | tr -d '\n' | pbcopy
-    echo "W schowku jest wartość sekretu KEYSTORE_BASE64." ;;
+    instrukcja KEYSTORE_BASE64 ;;
   haslo)
     tr -d '\n' < "$DIR/haslo.txt" | pbcopy
-    echo "W schowku jest wartość sekretu KEYSTORE_PASSWORD." ;;
+    instrukcja KEYSTORE_PASSWORD ;;
   *)
     echo "Użycie: $0 klucz | haslo" >&2
     exit 1 ;;
