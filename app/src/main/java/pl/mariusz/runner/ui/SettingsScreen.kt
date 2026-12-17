@@ -1,6 +1,8 @@
 package pl.mariusz.runner.ui
 
 import android.app.TimePickerDialog
+import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -33,6 +35,8 @@ import pl.mariusz.runner.Reminders
 import pl.mariusz.runner.RunnerApp
 import pl.mariusz.runner.app
 import java.time.LocalDate
+
+private const val RELEASES = "https://github.com/mariusz-blaszczak/mariusz-runner/releases/latest"
 
 /** Praca na pliku w tle, z komunikatem o wyniku. */
 private fun RunnerApp.fileJob(work: () -> String) {
@@ -102,6 +106,15 @@ fun SettingsScreen(onBack: () -> Unit) {
 
         Spacer(Modifier.height(32.dp))
         PhoneSetup()
-        Text("Wersja ${BuildConfig.VERSION_NAME}", color = Muted, fontSize = 15.sp, modifier = Modifier.padding(vertical = 24.dp))
+
+        Spacer(Modifier.height(32.dp))
+        Text("Aktualizacje", color = Ink, fontSize = 20.sp)
+        Text(
+            "Masz wersję ${BuildConfig.VERSION_NAME}. Jeśli na stronie jest nowsza, pobierz plik APK i otwórz go. Historia zostanie.",
+            color = Muted, fontSize = 16.sp, modifier = Modifier.padding(bottom = 8.dp),
+        )
+        SmallButton("Zobacz najnowszą wersję", Modifier.padding(bottom = 24.dp)) {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(RELEASES)))
+        }
     }
 }
