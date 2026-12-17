@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generuje dźwięki aplikacji: P3 „Dzwonek” (pauza, wznowienie) i K5 „Gong” (koniec)."""
+"""Generuje dźwięki aplikacji: P3 „Dzwonek” (pauza, wznowienie, nadal pauza) i K5 „Gong” (koniec)."""
 import math, pathlib, struct, wave
 
 RATE = 44100
@@ -22,4 +22,5 @@ def render(name, notes):
 
 render("pause", [(0, 1319, .8, .6), (.2, 988, .8, .6)])
 render("resume", [(0, 988, .8, .6), (.2, 1319, .8, .6)])
+render("still", [(0, 1760, .4, .6), (.15, 1760, .4, .6), (.3, 1760, .4, .6)])
 render("end", [(0, 220, 3, .7), (0, 331, 2.6, .4), (0, 587, 1.8, .3)])

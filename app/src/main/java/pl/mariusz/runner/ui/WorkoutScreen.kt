@@ -73,7 +73,7 @@ fun WorkoutScreen(live: Live) {
         Text(
             when (live.phase) {
                 Phase.PAUSED -> "Pauza"
-                Phase.AUTO_PAUSED -> "Pauza, rusz się, aby wznowić"
+                Phase.AUTO_PAUSED -> "Pauza, pobiegnij, aby wznowić"
                 else -> "Zostało"
             },
             color = if (paused) Yellow else Muted, fontSize = 22.sp,
@@ -86,6 +86,12 @@ fun WorkoutScreen(live: Live) {
         Row(Modifier.fillMaxWidth()) {
             Figure("Tempo teraz, min/km", Format.pace(live.currentPace), Modifier.weight(1f))
             Figure("Średnie, min/km", Format.pace(live.averagePace), Modifier.weight(1f))
+        }
+        live.cadence?.let {
+            Text(
+                "Kroki na minutę: $it",
+                color = Ink, fontSize = 20.sp, modifier = Modifier.padding(top = 12.dp),
+            )
         }
         if (live.gpsWeak) Text(
             "Słaby GPS, dystans jest niedokładny.",

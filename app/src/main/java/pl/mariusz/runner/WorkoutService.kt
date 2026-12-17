@@ -8,6 +8,10 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
@@ -37,6 +41,8 @@ data class Live(
     val currentPace: Double?,
     val averagePace: Double?,
     val gpsWeak: Boolean,
+    /** Null, gdy telefon nie liczy kroków. */
+    val cadence: Int?,
 )
 
 object WorkoutHub {
@@ -63,8 +69,10 @@ class WorkoutService : Service(), LocationListener {
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var signals: Signals
     private lateinit var locations: LocationManager
+    private lateinit var sensors: SensorManager
     private lateinit var wakeLock: PowerManager.WakeLock
     private var engine: WorkoutEngine? = null
+    private var countsSteps = false
     private var targetMin = 0
     private var startedAt = 0L
     private var lastSave = 0L
@@ -83,6 +91,19 @@ class WorkoutService : Service(), LocationListener {
             if (engine != null) handler.postDelayed(this, 1000 - SystemClock.uptimeMillis() % 1000)
         }
     }
+    private val stepListener = object : SensorEventListener {
+        override fun onSensorChanged(event: SensorEvent) {
+            val e = engine ?: return
+            val now = now()
+            // Część telefonów podaje czas z innego zegara, wtedy liczy się chwila odbioru.
+            val time = (event.timestamp / 1_000_000).takeIf { it in now - 10_000..now } ?: now
+            val before = e.phase
+            e.onStep(time, now)
+            if (e.phase != before) publish()
+        }
+
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+    }
     private val shutdown = Runnable { stopSelf() }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -91,6 +112,7 @@ class WorkoutService : Service(), LocationListener {
         super.onCreate()
         signals = Signals(this)
         locations = getSystemService(LocationManager::class.java)
+        sensors = getSystemService(SensorManager::class.java)
         wakeLock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "runner:workout")
         wakeLock.setReferenceCounted(false)
@@ -116,10 +138,13 @@ class WorkoutService : Service(), LocationListener {
         startedAt = 0
         lastSave = 0
         points = mutableListOf()
-        engine = WorkoutEngine(minutes * 60_000L, signals::play)
+        engine = WorkoutEngine(minutes * 60_000L, app.prefs.autoPause, signals::play)
         startForeground(NOTIFICATION, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
         wakeLock.acquire(MAX_WAKE_MS)
         locations.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, this, Looper.getMainLooper())
+        val sensor = Steps.sensor(this)
+        countsSteps = sensor != null && Steps.allowed(this) &&
+            sensors.registerListener(stepListener, sensor, SensorManager.SENSOR_DELAY_NORMAL, 0, handler)
         handler.post(ticker)
     }
 
@@ -133,8 +158,11 @@ class WorkoutService : Service(), LocationListener {
             speedMps = if (location.hasSpeed()) location.speed else null,
         )
         e.onFix(fix, now())
-        if (e.phase == Phase.RUNNING && fix.accuracyM <= WorkoutEngine.MAX_ACCURACY_M) {
-            points += TrackPoint(System.currentTimeMillis(), fix.lat, fix.lon, fix.accuracyM, fix.speedMps)
+        val paused = e.phase == Phase.PAUSED || e.phase == Phase.AUTO_PAUSED
+        if ((paused || e.phase == Phase.RUNNING) && fix.accuracyM <= WorkoutEngine.MAX_ACCURACY_M) {
+            points += TrackPoint(
+                System.currentTimeMillis(), fix.lat, fix.lon, fix.accuracyM, fix.speedMps, cadence(e), paused,
+            )
         }
         publish()
     }
@@ -163,6 +191,7 @@ class WorkoutService : Service(), LocationListener {
         }
         WorkoutHub.live.value = Live(
             e.phase, targetMin, e.remainingMs, e.distanceM, e.currentPace, e.averagePace, e.gpsWeak,
+            cadence(e),
         )
         if (e.phase != notifiedPhase || now() - lastNotify >= NOTIFY_EVERY_MS) {
             notifiedPhase = e.phase
@@ -197,7 +226,10 @@ class WorkoutService : Service(), LocationListener {
         notifiedPhase = null
         handler.removeCallbacks(ticker)
         locations.removeUpdates(this)
+        sensors.unregisterListener(stepListener)
     }
+
+    private fun cadence(e: WorkoutEngine) = if (countsSteps) e.cadence else null
 
     private fun persist(row: Workout) {
         val batch = points
@@ -248,6 +280,7 @@ class WorkoutService : Service(), LocationListener {
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
         locations.removeUpdates(this)
+        sensors.unregisterListener(stepListener)
         if (wakeLock.isHeld) wakeLock.release()
         if (engine != null) WorkoutHub.live.value = null
         super.onDestroy()

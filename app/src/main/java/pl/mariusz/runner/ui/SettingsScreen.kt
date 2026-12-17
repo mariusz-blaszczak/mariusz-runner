@@ -33,6 +33,7 @@ import kotlinx.coroutines.withContext
 import pl.mariusz.runner.BuildConfig
 import pl.mariusz.runner.Reminders
 import pl.mariusz.runner.RunnerApp
+import pl.mariusz.runner.Steps
 import pl.mariusz.runner.app
 import java.time.LocalDate
 
@@ -54,6 +55,14 @@ fun SettingsScreen(onBack: () -> Unit) {
     val prefs = app.prefs
     var remind by remember { mutableStateOf(prefs.remind) }
     var time by remember { mutableStateOf(prefs.remindHour to prefs.remindMinute) }
+    var autoPause by remember { mutableStateOf(prefs.autoPause) }
+    val hasSteps = remember { Steps.sensor(context) != null }
+    var stepsAllowed by remember { mutableStateOf(Steps.allowed(context)) }
+    val askSteps = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        stepsAllowed = ok
+        // Po dwóch odmowach Android nie pyta ponownie, zostają ustawienia aplikacji.
+        if (!ok) context.startActivity(appSettings(context))
+    }
     fun reschedule() {
         app.scope.launch { Reminders.schedule(app) }
     }
@@ -73,6 +82,33 @@ fun SettingsScreen(onBack: () -> Unit) {
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)) {
         Header("Ustawienia", onBack)
+
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Automatyczna pauza", color = Ink, fontSize = 20.sp)
+                Text(
+                    "Włącza się, gdy staniesz. Kończy ją dopiero bieg, marsz nie. Zmiana działa od następnego treningu.",
+                    color = Muted, fontSize = 16.sp,
+                )
+            }
+            Switch(autoPause, {
+                autoPause = it
+                prefs.autoPause = it
+            })
+        }
+        if (!hasSteps) {
+            Text(
+                "Ten telefon nie ma czujnika kroków, więc wolny bieg może nie zakończyć pauzy.",
+                color = Yellow, fontSize = 16.sp, modifier = Modifier.padding(top = 8.dp),
+            )
+        } else if (!stepsAllowed) {
+            Text(
+                "Bez zgody na aktywność fizyczną nie liczę kroków, więc wolny bieg może nie zakończyć pauzy.",
+                color = Yellow, fontSize = 16.sp, modifier = Modifier.padding(vertical = 8.dp),
+            )
+            SmallButton("Zezwól na liczenie kroków") { askSteps.launch(Steps.PERMISSION) }
+        }
+        Spacer(Modifier.height(32.dp))
 
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {

@@ -54,6 +54,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.withContext
 import pl.mariusz.runner.Live
+import pl.mariusz.runner.Steps
 import pl.mariusz.runner.WorkoutHub
 import pl.mariusz.runner.app
 import pl.mariusz.runner.core.Workout
@@ -127,9 +128,10 @@ private fun HomeScreen(onHistory: () -> Unit, onSettings: () -> Unit) {
         val wanted = buildList {
             add(Manifest.permission.ACCESS_FINE_LOCATION)
             add(Manifest.permission.ACCESS_COARSE_LOCATION)
+            if (Steps.sensor(context) != null) add(Steps.PERMISSION)
             if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
-        }
-        if (granted(context, Manifest.permission.ACCESS_FINE_LOCATION)) launch() else ask.launch(wanted.toTypedArray())
+        }.filterNot { granted(context, it) }
+        if (wanted.isEmpty()) launch() else ask.launch(wanted.toTypedArray())
     }
 
     fun change(by: Int) {
@@ -212,5 +214,5 @@ fun PhoneSetup() {
 private fun granted(context: Context, permission: String) =
     ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 
-private fun appSettings(context: Context) =
+internal fun appSettings(context: Context) =
     Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))

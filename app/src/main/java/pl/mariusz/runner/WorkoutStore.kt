@@ -5,6 +5,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.util.JsonReader
+import android.util.JsonToken
 import android.util.JsonWriter
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -13,11 +14,19 @@ import pl.mariusz.runner.core.Workout
 import java.io.Reader
 import java.io.Writer
 
-/** Punkt trasy z zegarem ściennym. */
-class TrackPoint(val time: Long, val lat: Double, val lon: Double, val acc: Float, val speed: Float?)
+/** Punkt trasy z zegarem ściennym. [cadence] to kroki na minutę, null bez czujnika. */
+class TrackPoint(
+    val time: Long,
+    val lat: Double,
+    val lon: Double,
+    val acc: Float,
+    val speed: Float?,
+    val cadence: Int?,
+    val paused: Boolean,
+)
 
 /** Historia w SQLite. Metody blokują, wołaj je z [RunnerApp.io]. */
-class WorkoutStore(context: Context) : SQLiteOpenHelper(context, "runner.db", null, 1) {
+class WorkoutStore(context: Context) : SQLiteOpenHelper(context, "runner.db", null, 2) {
     /** Zmienia się po każdej zmianie listy treningów. */
     val revision = MutableStateFlow(0)
 
@@ -31,12 +40,18 @@ class WorkoutStore(context: Context) : SQLiteOpenHelper(context, "runner.db", nu
         )
         db.execSQL(
             """CREATE TABLE points(workout_id INTEGER NOT NULL REFERENCES workouts(id) ON DELETE CASCADE,
-            time INTEGER NOT NULL, lat REAL NOT NULL, lon REAL NOT NULL, acc REAL NOT NULL, speed REAL)""",
+            time INTEGER NOT NULL, lat REAL NOT NULL, lon REAL NOT NULL, acc REAL NOT NULL, speed REAL,
+            cadence INTEGER, paused INTEGER NOT NULL DEFAULT 0)""",
         )
         db.execSQL("CREATE INDEX points_workout ON points(workout_id, time)")
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
+        if (old < 2) {
+            db.execSQL("ALTER TABLE points ADD COLUMN cadence INTEGER")
+            db.execSQL("ALTER TABLE points ADD COLUMN paused INTEGER NOT NULL DEFAULT 0")
+        }
+    }
 
     fun insert(w: Workout): Long = writableDatabase.insertOrThrow("workouts", null, values(w))
 
@@ -77,7 +92,7 @@ class WorkoutStore(context: Context) : SQLiteOpenHelper(context, "runner.db", nu
 
     fun export(out: Writer) {
         val j = JsonWriter(out)
-        j.beginObject().name("version").value(1L).name("workouts").beginArray()
+        j.beginObject().name("version").value(2L).name("workouts").beginArray()
         for (w in all()) {
             j.beginObject()
                 .name("startedAt").value(w.startedAt)
@@ -88,12 +103,15 @@ class WorkoutStore(context: Context) : SQLiteOpenHelper(context, "runner.db", nu
                 .name("gpsWeak").value(w.gpsWeak)
                 .name("points").beginArray()
             readableDatabase.rawQuery(
-                "SELECT time, lat, lon, acc, speed FROM points WHERE workout_id=? ORDER BY time", arrayOf("${w.id}"),
+                "SELECT time, lat, lon, acc, speed, cadence, paused FROM points WHERE workout_id=? ORDER BY time",
+                arrayOf("${w.id}"),
             ).use {
                 while (it.moveToNext()) {
                     j.beginArray().value(it.getLong(0)).value(it.getDouble(1)).value(it.getDouble(2))
                         .value(it.getDouble(3))
                     if (it.isNull(4)) j.nullValue() else j.value(it.getDouble(4))
+                    if (it.isNull(5)) j.nullValue() else j.value(it.getLong(5))
+                    j.value(it.getInt(6) == 1)
                     j.endArray()
                 }
             }
@@ -111,7 +129,7 @@ class WorkoutStore(context: Context) : SQLiteOpenHelper(context, "runner.db", nu
             var found = false
             j.beginObject()
             while (j.hasNext()) when (j.nextName()) {
-                "version" -> require(j.nextInt() == 1) { "Nieznana wersja pliku" }
+                "version" -> require(j.nextInt() in 1..2) { "Nieznana wersja pliku" }
                 "workouts" -> {
                     found = true
                     j.beginArray()
@@ -159,15 +177,21 @@ class WorkoutStore(context: Context) : SQLiteOpenHelper(context, "runner.db", nu
         val lat = j.nextDouble()
         val lon = j.nextDouble()
         val acc = j.nextDouble().toFloat()
-        val speed = if (j.peek() == android.util.JsonToken.NULL) {
-            j.nextNull()
+        val speed = j.nullable { nextDouble().toFloat() }
+        // Wersja 1 pliku kończy punkt na prędkości.
+        val cadence = if (j.hasNext()) j.nullable { nextInt() } else null
+        val paused = j.hasNext() && j.nextBoolean()
+        j.endArray()
+        return TrackPoint(time, lat, lon, acc, speed, cadence, paused)
+    }
+
+    private fun <T> JsonReader.nullable(read: JsonReader.() -> T): T? =
+        if (peek() == JsonToken.NULL) {
+            nextNull()
             null
         } else {
-            j.nextDouble().toFloat()
+            read()
         }
-        j.endArray()
-        return TrackPoint(time, lat, lon, acc, speed)
-    }
 
     private fun addPoints(db: SQLiteDatabase, id: Long, points: List<TrackPoint>) {
         for (p in points) db.insertOrThrow(
@@ -179,6 +203,8 @@ class WorkoutStore(context: Context) : SQLiteOpenHelper(context, "runner.db", nu
                 put("lon", p.lon)
                 put("acc", p.acc)
                 put("speed", p.speed)
+                put("cadence", p.cadence)
+                put("paused", if (p.paused) 1 else 0)
             },
         )
     }

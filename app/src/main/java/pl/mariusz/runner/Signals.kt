@@ -17,6 +17,7 @@ class Signals(private val context: Context) {
         val pattern = when (signal) {
             Signal.PAUSE -> longArrayOf(0, 150, 120, 150)
             Signal.RESUME -> longArrayOf(0, 450)
+            Signal.STILL_PAUSED -> longArrayOf(0, 80, 80, 80, 80, 80, 80, 80, 80, 80)
             Signal.END -> longArrayOf(0, 800, 300, 800, 300, 800)
         }
         // Kategoria alarmu, bo inaczej system pomija wibracje przy wyciszeniu.
@@ -28,6 +29,7 @@ class Signals(private val context: Context) {
         val sound = when (signal) {
             Signal.PAUSE -> R.raw.pause
             Signal.RESUME -> R.raw.resume
+            Signal.STILL_PAUSED -> R.raw.still
             Signal.END -> R.raw.end
         }
         val attributes = AudioAttributes.Builder()

@@ -17,11 +17,12 @@ data class Fix(
 
 enum class Phase { WAITING_GPS, RUNNING, AUTO_PAUSED, PAUSED, FINISHED }
 
-enum class Signal { PAUSE, RESUME, END }
+enum class Signal { PAUSE, RESUME, STILL_PAUSED, END }
 
 /** Logika treningu bez zależności od Androida. Wszystkie wywołania z jednego wątku. */
 class WorkoutEngine(
     val targetMs: Long,
+    private val autoPause: Boolean = true,
     private val onSignal: (Signal) -> Unit = {},
 ) {
     var phase = Phase.WAITING_GPS
@@ -41,10 +42,17 @@ class WorkoutEngine(
     private var pausedSince = 0L
     private var lastGoodAt = 0L
     private var stillSince: Long? = null
-    private var movingFixes = 0
+    private var stillDistance = 0.0
+    private var remindedAt = 0L
+
+    /** Początek nieprzerwanego ciągu biegowych prędkości z GPS. */
+    private var fastSince: Long? = null
+    private val steps = ArrayDeque<Long>()
+    private val pausedFixes = ArrayDeque<Fix>()
     private var outliers = 0
     private var anchor: Fix? = null
     private var lastGood: Fix? = null
+    private val lastGoodFixTime get() = lastGood?.timeMs ?: 0L
     private val samples = ArrayDeque<Pair<Long, Double>>()
 
     val remainingMs get() = targetMs - activeMs
@@ -60,6 +68,22 @@ class WorkoutEngine(
             val last = samples.last()
             return pace(last.first - first.first, last.second - first.second)
         }
+
+    /** Kroki na minutę z ostatnich sekund, 0 podczas stania. */
+    val cadence: Int
+        get() {
+            val recent = steps.filter { it > lastNow - RUN_WINDOW_MS }
+            if (recent.size < 4 || lastNow - recent.last() > 2_000) return 0
+            val span = recent.last() - recent.first()
+            return if (span <= 0) 0 else ((recent.size - 1) * 60_000L / span).toInt()
+        }
+
+    fun onStep(timeMs: Long, now: Long) {
+        advance(now)
+        steps.addLast(timeMs)
+        while (timeMs - steps.first() > STEP_MEMORY_MS) steps.removeFirst()
+        resumeIfRunning(now)
+    }
 
     fun skipGps(now: Long) {
         if (phase != Phase.WAITING_GPS) return
@@ -101,7 +125,17 @@ class WorkoutEngine(
                 samples.addLast(activeMs to distanceM)
                 while (activeMs - samples.first().first > PACE_WINDOW_MS) samples.removeFirst()
             }
-            Phase.PAUSED, Phase.AUTO_PAUSED -> if (now - pausedSince >= MAX_PAUSE_MS) finish(false)
+            Phase.PAUSED, Phase.AUTO_PAUSED -> {
+                if (now - pausedSince >= MAX_PAUSE_MS) {
+                    finish(false)
+                    return
+                }
+                val every = if (runningSince(now) != null) REMIND_RUNNING_MS else REMIND_MS
+                if (now - remindedAt >= every) {
+                    remindedAt = now
+                    onSignal(Signal.STILL_PAUSED)
+                }
+            }
             else -> Unit
         }
     }
@@ -113,25 +147,62 @@ class WorkoutEngine(
             val dt = fix.timeMs - it.timeMs
             if (dt > 0) distance(it, fix) * 1000 / dt else null
         }
+        val gap = fix.timeMs - (lastGood?.timeMs ?: 0) > MAX_FIX_GAP_MS
+        fastSince = if (speed != null && speed >= RUN_MPS) fastSince?.takeIf { !gap } ?: fix.timeMs else null
+        lastGood = fix
         when (phase) {
             Phase.WAITING_GPS -> if (fix.accuracyM <= START_ACCURACY_M) run(now, fix)
             Phase.RUNNING -> {
                 lastGoodAt = now
                 measure(fix)
-                if (speed != null && speed < STILL_MPS) {
-                    val since = stillSince ?: fix.timeMs.also { stillSince = it }
-                    if (fix.timeMs - since >= AUTO_PAUSE_MS) enterPause(Phase.AUTO_PAUSED, now)
-                } else {
-                    stillSince = null
-                }
+                if (speed != null && speed < STILL_MPS) checkStill(fix, now) else stillSince = null
             }
             Phase.AUTO_PAUSED -> {
-                movingFixes = if (speed != null && speed >= MOVING_MPS) movingFixes + 1 else 0
-                if (movingFixes >= 2) run(now, fix)
+                pausedFixes.addLast(fix)
+                while (fix.timeMs - pausedFixes.first().timeMs > STEP_MEMORY_MS) pausedFixes.removeFirst()
+                resumeIfRunning(now)
             }
             else -> Unit
         }
-        lastGood = fix
+    }
+
+    /** GPS mówi, że stoisz. Jeśli kroki temu przeczą, to marsz ze złym GPS, a nie postój. */
+    private fun checkStill(fix: Fix, now: Long) {
+        if (!autoPause) return
+        val since = stillSince ?: fix.timeMs.also {
+            stillSince = it
+            stillDistance = distanceM
+        }
+        val still = fix.timeMs - since
+        if (still < AUTO_PAUSE_MS) return
+        // Pierwsza sekunda to jeszcze hamowanie, a kilka kroków w miejscu nie przerywa postoju.
+        val made = steps.count { it > since + 1_000 }
+        if (made * 1_000L > still - 1_000) {
+            stillSince = null
+            return
+        }
+        activeMs = (activeMs - still).coerceAtLeast(0)
+        distanceM = stillDistance
+        enterPause(Phase.AUTO_PAUSED, now)
+    }
+
+    /** Chwila, od której trwa bieg, albo null. Liczy się tylko to, co po rozpoczęciu pauzy. */
+    private fun runningSince(now: Long): Long? {
+        val recent = steps.filter { it > now - RUN_WINDOW_MS && it >= pausedSince }
+        if (recent.size >= RUN_STEPS) return recent.first()
+        // Prędkość musi być świeża: po utracie GPS stary odczyt niczego nie dowodzi.
+        val last = lastGoodFixTime
+        return fastSince?.takeIf { last - it >= RUN_WINDOW_MS && now - last <= MAX_FIX_GAP_MS }
+    }
+
+    private fun resumeIfRunning(now: Long) {
+        if (phase != Phase.AUTO_PAUSED) return
+        val since = (runningSince(now) ?: return).coerceAtLeast(pausedSince)
+        val missed = pausedFixes.filter { it.timeMs >= since }
+        run(now, null)
+        // Rozpoznanie biegu trwa kilka sekund, więc doliczamy je wstecz.
+        activeMs = (activeMs + now - since).coerceAtMost(targetMs)
+        missed.forEach(::measure)
     }
 
     private fun measure(fix: Fix) {
@@ -165,7 +236,8 @@ class WorkoutEngine(
         lastGoodAt = now
         anchor = from
         stillSince = null
-        movingFixes = 0
+        fastSince = null
+        pausedFixes.clear()
         outliers = 0
         samples.clear()
         onSignal(Signal.RESUME)
@@ -174,8 +246,10 @@ class WorkoutEngine(
     private fun enterPause(to: Phase, now: Long) {
         phase = to
         pausedSince = now
+        remindedAt = now
         anchor = null
-        movingFixes = 0
+        fastSince = null
+        pausedFixes.clear()
         onSignal(Signal.PAUSE)
     }
 
@@ -191,7 +265,17 @@ class WorkoutEngine(
         const val MIN_STEP_M = 5.0
         const val MAX_MPS = 12.0
         const val STILL_MPS = 0.5
-        const val MOVING_MPS = 0.9
+
+        /** Ok. 7:35 min/km, szybciej niż marsz. Wolniejszy bieg rozpoznają kroki. */
+        const val RUN_MPS = 2.2
+        const val RUN_WINDOW_MS = 6_000L
+
+        /** 14 kroków w 6 sekund to 140 na minutę. Marsz ma zwykle 100–120. */
+        const val RUN_STEPS = 14
+        const val MAX_FIX_GAP_MS = 3_000L
+        const val STEP_MEMORY_MS = 15_000L
+        const val REMIND_MS = 120_000L
+        const val REMIND_RUNNING_MS = 30_000L
         const val AUTO_PAUSE_MS = 5_000L
         const val GPS_LOST_MS = 30_000L
         const val PACE_WINDOW_MS = 30_000L
