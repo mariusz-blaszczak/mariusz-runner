@@ -1,0 +1,7 @@
+<resources>
+    <color name="ground">#1C0D09</color>
+    <color name="brick">#B23C26</color>
+    <style name="Theme.Runner" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/ground</item>
+    </style>
+</resources>

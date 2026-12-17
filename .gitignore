@@ -1,0 +1,12 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+.kotlin/
+# klucz podpisu i eksport historii (zawiera trasy) nigdy nie trafiają do repozytorium
+*.p12
+*.jks
+*.keystore
+mariusz-runner-historia*.json
