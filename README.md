@@ -11,8 +11,9 @@ Na Xiaomi ustaw potem autostart, baterię bez ograniczeń i wyświetlanie na ekr
 
 ## Nowe wydanie
 
-1. Tylko za pierwszym razem: `tools/setup-signing.sh` tworzy klucz podpisu i dodaje go do sekretów
-   repozytorium. Zrób kopię katalogu z kluczem.
+1. Tylko za pierwszym razem: w Settings → Secrets and variables → Actions dodaj sekrety
+   `KEYSTORE_BASE64` (`tools/setup-signing.sh klucz` kopiuje wartość do schowka) i
+   `KEYSTORE_PASSWORD` (`tools/setup-signing.sh haslo`). Zrób kopię katalogu z kluczem.
 2. `git tag v0.1.0 && git push origin v0.1.0`. GitHub Actions zbuduje APK i doda go do wydań.
 
 ## Kod
