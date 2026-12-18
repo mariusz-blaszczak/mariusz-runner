@@ -49,7 +49,7 @@ private fun RunnerApp.fileJob(work: () -> String) {
 }
 
 @Composable
-fun SettingsScreen(onBack: () -> Unit) {
+fun SettingsScreen(onBack: () -> Unit, onStepTest: () -> Unit) {
     val context = LocalContext.current
     val app = context.app
     val prefs = app.prefs
@@ -108,6 +108,7 @@ fun SettingsScreen(onBack: () -> Unit) {
             )
             SmallButton("Zezwól na liczenie kroków") { askSteps.launch(Steps.PERMISSION) }
         }
+        SmallButton("Test czujnika kroków", Modifier.padding(top = 8.dp), onClick = onStepTest)
         Spacer(Modifier.height(32.dp))
 
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

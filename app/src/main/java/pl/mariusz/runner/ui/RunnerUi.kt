@@ -59,7 +59,7 @@ import pl.mariusz.runner.WorkoutHub
 import pl.mariusz.runner.app
 import pl.mariusz.runner.core.Workout
 
-private enum class Screen { HOME, HISTORY, SETTINGS }
+private enum class Screen { HOME, HISTORY, SETTINGS, STEP_TEST }
 
 @Composable
 fun RunnerUi(live: Live?, finishedId: Long?) = RunnerTheme {
@@ -91,7 +91,11 @@ fun RunnerUi(live: Live?, finishedId: Long?) = RunnerTheme {
             }
             screen == Screen.SETTINGS -> {
                 BackHandler { screen = Screen.HOME }
-                SettingsScreen { screen = Screen.HOME }
+                SettingsScreen({ screen = Screen.HOME }, { screen = Screen.STEP_TEST })
+            }
+            screen == Screen.STEP_TEST -> {
+                BackHandler { screen = Screen.SETTINGS }
+                StepTestScreen { screen = Screen.SETTINGS }
             }
             else -> HomeScreen({ screen = Screen.HISTORY }, { screen = Screen.SETTINGS })
         }
