@@ -2,25 +2,30 @@ package pl.mariusz.runner.ui
 
 import android.hardware.Sensor
 import android.hardware.SensorEvent
-import android.hardware.SensorEventListener
+import android.hardware.SensorEventListener2
 import android.hardware.SensorManager
 import android.os.SystemClock
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -75,19 +80,36 @@ fun StepTestScreen(onBack: () -> Unit) {
     var counted by remember { mutableStateOf(Stats()) }
     var registered by remember { mutableStateOf("") }
     var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
-
-    val view = LocalView.current
-    DisposableEffect(Unit) {
-        view.keepScreenOn = true
-        val listener = object : SensorEventListener {
+    var flushing by remember { mutableStateOf(false) }
+    var flushAsked by remember { mutableIntStateOf(0) }
+    var flushRefused by remember { mutableIntStateOf(0) }
+    var flushDone by remember { mutableIntStateOf(0) }
+    val listener = remember {
+        object : SensorEventListener2 {
             override fun onSensorChanged(event: SensorEvent) {
                 val at = SystemClock.elapsedRealtime()
                 if (event.sensor.type == Sensor.TYPE_STEP_DETECTOR) detected = detected.add(event, at)
                 else counted = counted.add(event, at)
             }
 
+            override fun onFlushCompleted(sensor: Sensor) {
+                flushDone++
+            }
+
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
         }
+    }
+    fun reset() {
+        detected = Stats()
+        counted = Stats()
+        flushAsked = 0
+        flushRefused = 0
+        flushDone = 0
+    }
+
+    val view = LocalView.current
+    DisposableEffect(Unit) {
+        view.keepScreenOn = true
         val allowed = Steps.allowed(context)
         // Te same ustawienia co w WorkoutService.
         val okDetector = detector != null && allowed &&
@@ -107,20 +129,33 @@ fun StepTestScreen(onBack: () -> Unit) {
             delay(250)
         }
     }
+    // Prośba, by czujnik od razu oddał kroki ze swojego bufora.
+    LaunchedEffect(flushing) {
+        while (flushing) {
+            flushAsked++
+            if (!sensors.flush(listener)) flushRefused++
+            delay(1_000)
+        }
+    }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp)) {
         Header("Test kroków", onBack)
-        Line("Zrób 30 kroków, patrząc na ekran, a potem zrób zrzut ekranu.", Muted)
+        Line("Zrób 30 kroków, patrząc na ekran, a potem zrób zrzut ekranu. Powtórz z włączonym wymuszaniem odbioru.", Muted)
         Line(registered, Muted)
+        Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Wymuszaj odbiór co 1 s", color = Ink, fontSize = 20.sp, modifier = Modifier.weight(1f))
+            Switch(flushing, {
+                flushing = it
+                reset()
+            })
+        }
+        if (flushing) Line("Prośby: $flushAsked, odrzucone: $flushRefused, wykonane: $flushDone", Ink)
         Spacer(Modifier.height(16.dp))
         Block("Detektor kroków (używa go trening)", detector, detected, now)
         Spacer(Modifier.height(16.dp))
         Block("Licznik kroków", counter, counted, now)
         Spacer(Modifier.height(24.dp))
-        SmallButton("Zeruj", Modifier.padding(bottom = 24.dp)) {
-            detected = Stats()
-            counted = Stats()
-        }
+        SmallButton("Zeruj", Modifier.padding(bottom = 24.dp)) { reset() }
     }
 }
 
